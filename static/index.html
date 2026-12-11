@@ -96,6 +96,8 @@
     border:1px solid var(--gold);color:var(--gold);margin-right:6px;vertical-align:2px;background:rgba(168,123,47,.08);
   }
   .badge.in{border-color:var(--vermilion);color:var(--vermilion-dark);background:rgba(178,58,43,.08)}
+  .badge.restricted{border-color:var(--vermilion);color:#fdf3e3;background:var(--vermilion-dark)}
+  .result a.btn{text-decoration:none;display:inline-block}
   .formats{font-size:12px;color:var(--ink-soft)}
   .error-note{color:var(--vermilion-dark);font-size:13px;background:rgba(178,58,43,.07);border:1px dashed var(--vermilion);padding:10px 14px;border-radius:3px;margin:10px 0}
 
@@ -192,7 +194,7 @@
 
 <main>
   <h2 class="section-title">寻书</h2>
-  <p class="hint">输入书名（中文或英文均可），从 Project Gutenberg、Archive.org、维基文库三处公共书源检索；选中后下载<b>全文</b>，切分章节并永久存入本地书库，断网也能读。</p>
+  <p class="hint">输入书名（中文或英文均可），从 Project Gutenberg、Archive.org、维基文库、Open Library 检索；选中后下载<b>全文</b>，切分章节并永久存入本地书库，断网也能读。受版权保护的在版书（如《算法之美》）只能借阅/购买，页面会标出借阅入口——取得自有 EPUB/TXT 后用下方「本地导入」即可永久保存。</p>
   <div class="search-box">
     <input id="q" type="text" placeholder="输入书名，如：红楼梦 / Pride and Prejudice" autocomplete="off">
     <button class="btn" id="searchBtn">搜&ensp;索</button>
@@ -215,13 +217,13 @@
   <div class="empty" id="shelfEmpty">书架尚空 — 在上方搜一本书，点「下载全文」即可入藏。</div>
 
   <h2 class="section-title">本地导入</h2>
-  <p class="hint">把手头的纯文本粘贴进来（或选择 .txt 文件），会自动按「第X回 / 第X章 / Chapter N」切分章节并存入书架。</p>
+  <p class="hint">把你合法取得的文本/电子书文件选进来（支持 .txt / .md / .epub），会自动切分章节并存入书架永久保存。例如购买《算法之美》电子书后，把导出的 EPUB 拖到这里即可。</p>
   <div class="import-box">
     <input type="text" id="impTitle" placeholder="书名（必填或取自文件名）">
     <input type="text" id="impAuthor" placeholder="作者（可选）" style="margin-bottom:10px">
-    <textarea id="impText" placeholder="在此粘贴书籍全文文本 …"></textarea>
+    <textarea id="impText" placeholder="在此粘贴书籍全文文本（TXT）；EPUB 文件请用下方按钮选择…"></textarea>
     <div class="row">
-      <label class="file-label">选择 .txt 文件<input type="file" id="impFile" accept=".txt,.md,text/plain" hidden></label>
+      <label class="file-label">选择 .txt / .epub 文件<input type="file" id="impFile" accept=".txt,.md,.epub,text/plain,application/epub+zip" hidden></label>
       <span id="impFileName" style="font-size:13px;color:var(--ink-soft)"></span>
       <span style="flex:1"></span>
       <button class="btn small" id="impBtn">存入书架</button>
@@ -262,7 +264,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtNum = n => n >= 10000 ? (n/10000).toFixed(1).replace(/\.0$/,'') + '万' : String(n);
 const fmtSize = b => b >= 1048576 ? (b/1048576).toFixed(1)+' MB' : b >= 1024 ? (b/1024).toFixed(1)+' KB' : b+' B';
-const SOURCE_NAME = {gutenberg:'Project Gutenberg', archive:'Archive.org', wiksource_zh:'维基文库', wiksource_en:'Wikisource', local:'本地导入'};
+const SOURCE_NAME = {gutenberg:'Project Gutenberg', archive:'Archive.org', openlibrary:'Open Library', wikisource_zh:'维基文库', wikisource_en:'Wikisource', local:'本地导入'};
 
 let localBooks = [];           // 本地已有书籍（用于标记"已在书架"）
 let currentBook = null, currentChapter = 1, fontSize = 17.5;
@@ -312,7 +314,7 @@ async function doSearch(q){
   const results = d.results || [];
   const errs = (d.errors || []).map(e => `<div class="error-note">${esc(SOURCE_NAME[e.source] || e.source)} 暂不可用：${esc(e.error)}</div>`).join('');
   if(!results.length){
-    box.innerHTML = errs + `<div class="empty">未找到「${esc(q)}」的全文来源。<br>试试英文原名（外国名著在 Gutenberg 收录更全），或改用「本地导入」粘贴文本。</div>`;
+    box.innerHTML = errs + `<div class="empty">未找到「${esc(q)}」的全文来源。<br>试试英文原名（外国名著在 Gutenberg 收录更全）。<br>若是近年在版书（如《算法之美》），公共书源通常只有借阅，请购买/借阅后把 EPUB/TXT 用下方「本地导入」永久保存。</div>`;
     return;
   }
   box.innerHTML = errs + results.map((r, i) => {
@@ -320,11 +322,25 @@ async function doSearch(q){
     const fmts = [];
     if(r.formats.txt === true) fmts.push('TXT 全文');
     if(r.formats.epub) fmts.push('EPUB');
-    if(r.formats.txt === null) fmts.push('TXT/EPUB（下载时解析）');
+    if(r.formats.txt === null && !r.restricted) fmts.push('TXT/EPUB（下载时解析）');
+    if(r.restricted) fmts.push('借阅受限 · 需登录 Archive.org 借阅');
+    if(r.source === 'openlibrary') fmts.push('书目信息 · 点右侧跳转借阅页');
+    const restrictedBadge = r.restricted ? '<span class="badge restricted">借阅受限</span>' : '';
+    const borrowBtn = r.borrow_url ? `<a class="btn small ghost" href="${esc(r.borrow_url)}" target="_blank" rel="noopener">去借阅/查看</a>` : '';
+    let actionBtn;
+    if(local){
+      actionBtn = `<button class="btn small ghost" data-open="${esc(local.id)}">在书架阅读</button>`;
+    } else if(r.restricted){
+      actionBtn = borrowBtn || '<span class="formats">需登录借阅</span>';
+    } else if(r.source === 'openlibrary' && !r.ia_id){
+      actionBtn = borrowBtn || '<span class="formats">无 IA 全文</span>';
+    } else {
+      actionBtn = `<button class="btn small" data-dl="${i}">下载全文</button>${borrowBtn ? ' ' + borrowBtn : ''}`;
+    }
     return `
     <div class="result" style="animation-delay:${Math.min(i*50,350)}ms">
       <div class="meta">
-        <h3>${esc(r.title)} ${local ? '<span class="badge in">已在书架</span>' : ''}</h3>
+        <h3>${esc(r.title)} ${local ? '<span class="badge in">已在书架</span>' : ''} ${restrictedBadge}</h3>
         <div class="sub">
           <span class="badge">${esc(r.source_label || SOURCE_NAME[r.source] || r.source)}</span>
           ${esc(r.author || '')} ${r.year ? '· '+esc(r.year) : ''} ${r.language ? '· '+esc(r.language) : ''}
@@ -333,9 +349,7 @@ async function doSearch(q){
         ${r.summary ? `<div class="summary">${esc(r.summary)}</div>` : ''}
         <div class="formats" style="margin-top:6px">${fmts.join(' · ')}</div>
       </div>
-      ${local
-        ? `<button class="btn small ghost" data-open="${esc(local.id)}">在书架阅读</button>`
-        : `<button class="btn small" data-dl="${i}">下载全文</button>`}
+      ${actionBtn}
     </div>`;
   }).join('');
   box._results = results;
@@ -355,7 +369,7 @@ async function startDownload(r, btn){
   let d;
   try{
     const resp = await fetch('/api/download', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({source: r.source, source_id: r.source_id})});
+      body: JSON.stringify({source: r.source, source_id: r.source_id, ia_id: r.ia_id || ''})});
     d = await resp.json();
     if(!resp.ok) throw new Error(d.error || '提交失败');
   }catch(e){
@@ -448,7 +462,21 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- 本地导入 ---------- */
+let pendingEpub = null;  // {name, b64} 已选中的 EPUB，点保存时上传
+function isEpub(file){ return /\.epub$/i.test(file.name) || file.type === 'application/epub+zip'; }
 function readFileToText(file){
+  if(isEpub(file)){
+    const reader = new FileReader();
+    reader.onload = () => {
+      pendingEpub = {name: file.name, b64: String(reader.result).split(',', 2)[1] || ''};
+      $('#impText').value = '';
+      if(!$('#impTitle').value.trim()) $('#impTitle').value = file.name.replace(/\.epub$/i, '');
+      $('#impFileName').textContent = `${file.name}（${fmtSize(file.size)}）EPUB 已就绪，点「存入书架」提取正文`;
+    };
+    reader.readAsDataURL(file);
+    return;
+  }
+  pendingEpub = null;
   const reader = new FileReader();
   reader.onload = () => {
     $('#impText').value = reader.result;
@@ -467,16 +495,23 @@ document.addEventListener('drop', e => {
 $('#impBtn').addEventListener('click', async () => {
   const text = $('#impText').value;
   const title = $('#impTitle').value.trim() || '未命名书籍';
-  if(!text.trim()){ alert('请先粘贴文本或选择 .txt 文件'); return; }
-  const btn = $('#impBtn'); btn.disabled = true; btn.textContent = '存入中…';
+  const btn = $('#impBtn');
+  let payload;
+  if(pendingEpub){
+    payload = {title, author: $('#impAuthor').value.trim(), format: 'epub', epub_base64: pendingEpub.b64};
+  } else {
+    if(!text.trim()){ alert('请先粘贴文本、选择 .txt 文件，或选入 .epub 文件'); return; }
+    payload = {title, author: $('#impAuthor').value.trim(), format: 'txt', text};
+  }
+  btn.disabled = true; btn.textContent = '存入中…';
   try{
     const r = await fetch('/api/import', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({title, author: $('#impAuthor').value.trim(), text})});
+      body: JSON.stringify(payload)});
     const d = await r.json();
     if(!r.ok) throw new Error(d.error || '导入失败');
     lastJobBookId = d.book.id;
     showJob('已入藏', `《${esc(d.book.title)}》共 ${d.book.chapter_count} 章，已保存到本地硬盘。`, true);
-    $('#impText').value = ''; $('#impFileName').textContent = '';
+    $('#impText').value = ''; $('#impFileName').textContent = ''; pendingEpub = null;
     loadShelf();
   }catch(e){ alert('导入失败：' + e.message); }
   btn.disabled = false; btn.textContent = '存入书架';

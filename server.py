@@ -8,6 +8,7 @@
 运行：python3 server.py  -> http://127.0.0.1:8765
 """
 
+import base64
 import concurrent.futures
 import html
 import io
@@ -16,6 +17,7 @@ import os
 import re
 import shutil
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -64,6 +66,55 @@ def _make_ssl_context():
 
 
 SSL_CTX = _make_ssl_context()
+CURL_BIN = shutil.which("curl")
+
+
+def _curl_get_bytes(url, timeout):
+    """urllib 证书校验失败时回退系统 curl（macOS 使用系统钥匙串，可识别本机代理 CA）。"""
+    if not CURL_BIN:
+        raise RuntimeError("证书校验失败，且系统没有 curl 可用于回退下载")
+    proc = subprocess.run(
+        [CURL_BIN, "-fsSL", "--compressed", "--max-time", str(int(timeout)),
+         "-A", UA, url],
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        msg = proc.stderr.decode("utf-8", "replace").strip()[:300]
+        raise RuntimeError(f"下载失败（curl {proc.returncode}）：{msg}")
+    return proc.stdout
+
+
+def _curl_post_bytes(url, data, timeout):
+    if not CURL_BIN:
+        raise RuntimeError("证书校验失败，且系统没有 curl 可用于回退请求")
+    args = [CURL_BIN, "-fsSL", "--compressed", "--max-time", str(int(timeout)), "-A", UA]
+    for k, v in data.items():
+        args += ["--data-urlencode", f"{k}={v}"]
+    args.append(url)
+    proc = subprocess.run(args, capture_output=True)
+    if proc.returncode != 0:
+        msg = proc.stderr.decode("utf-8", "replace").strip()[:300]
+        raise RuntimeError(f"请求失败（curl {proc.returncode}）：{msg}")
+    return proc.stdout
+
+
+def http_post_bytes(url, data, timeout=60):
+    body = urllib.parse.urlencode(data).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers={
+        "User-Agent": UA,
+        "Content-Type": "application/x-www-form-urlencoded",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as resp:
+            return resp.read()
+    except (urllib.error.URLError, ssl.SSLError) as e:
+        if "certificate" in str(e).lower() or "SSL" in str(e):
+            return _curl_post_bytes(url, data, timeout)
+        raise
+
+
+def http_post_json(url, data, timeout=60):
+    return json.loads(http_post_bytes(url, data, timeout).decode("utf-8-sig", "replace"))
 
 
 def now_iso():
@@ -72,8 +123,13 @@ def now_iso():
 
 def http_get_bytes(url, timeout=60):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
-    with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as resp:
-        return resp.read()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as resp:
+            return resp.read()
+    except (urllib.error.URLError, ssl.SSLError) as e:
+        if "certificate" in str(e).lower() or "SSL" in str(e):
+            return _curl_get_bytes(url, timeout)
+        raise
 
 
 def http_get_text(url, timeout=60):
@@ -141,6 +197,7 @@ def search_archive(q):
         ("q", _archive_query(q)),
         ("fl[]", "identifier"), ("fl[]", "title"), ("fl[]", "creator"),
         ("fl[]", "date"), ("fl[]", "downloads"), ("fl[]", "language"),
+        ("fl[]", "access-restricted-item"),
         ("sort[]", "downloads desc"), ("rows", "15"), ("output", "json"),
     ]
     url = "https://archive.org/advancedsearch.php?" + urllib.parse.urlencode(params)
@@ -154,10 +211,12 @@ def search_archive(q):
         lang = d.get("language") or ""
         if isinstance(lang, list):
             lang = ", ".join(lang)
+        restricted = str(d.get("access-restricted-item") or "").lower() == "true"
+        ident = d.get("identifier", "")
         out.append({
             "source": "archive",
             "source_label": "Archive.org",
-            "source_id": d.get("identifier", ""),
+            "source_id": ident,
             "title": title,
             "author": d.get("creator", "") or "",
             "language": str(lang),
@@ -165,7 +224,60 @@ def search_archive(q):
             "year": str(d.get("date") or "")[:4],
             "subjects": [],
             "summary": "",
+            "restricted": restricted,
+            "borrow_url": f"https://archive.org/details/{urllib.parse.quote(ident)}" if ident else "",
             "formats": {"txt": None, "epub": None},  # 下载时再解析文件列表
+        })
+    return out
+
+
+# 常见中译本 ↔ 英文原名对照：中文搜不到时自动生成英文别名继续检索 IA/Open Library
+TITLE_ALIASES = {
+    "算法之美": ["Algorithms to Live By"],
+    "傲慢与偏见": ["Pride and Prejudice"],
+    "堂吉诃德": ["Don Quixote"],
+    "福尔摩斯": ["Sherlock Holmes"],
+    "战争与和平": ["War and Peace"],
+    "罪与罚": ["Crime and Punishment"],
+    "安娜卡列尼娜": ["Anna Karenina"],
+    "简爱": ["Jane Eyre"],
+    "呼啸山庄": ["Wuthering Heights"],
+    "巴黎圣母院": ["The Hunchback of Notre-Dame"],
+    "基督山伯爵": ["The Count of Monte Cristo"],
+    "悲惨世界": ["Les Miserables"],
+    "老人与海": ["The Old Man and the Sea"],
+    "了不起的盖茨比": ["The Great Gatsby"],
+    "杀死一只知更鸟": ["To Kill a Mockingbird"],
+    "1984": ["Nineteen Eighty-Four"],
+}
+
+
+def search_openlibrary(q):
+    """书目检索（非全文源）：返回 editions/ia 供前端跳转借阅或定位可下载版本。"""
+    url = "https://openlibrary.org/search.json?" + urllib.parse.urlencode({
+        "q": q, "limit": 10,
+        "fields": "key,title,author_name,first_publish_year,ia,isbn,edition_count",
+    })
+    data = http_get_json(url, timeout=30)
+    out = []
+    for d in data.get("docs", [])[:10]:
+        ia_ids = d.get("ia") or []
+        first_ia = ia_ids[0] if ia_ids else ""
+        out.append({
+            "source": "openlibrary",
+            "source_label": "Open Library",
+            "source_id": d.get("key") or "",
+            "title": d.get("title") or "",
+            "author": ", ".join(d.get("author_name") or []),
+            "language": "",
+            "downloads": 0,
+            "year": str(d.get("first_publish_year") or ""),
+            "subjects": [],
+            "summary": f"版本数 {d.get('edition_count') or '?'} · IA 条目 {len(ia_ids)} 个" if ia_ids else "无 IA 条目",
+            "restricted": None,
+            "ia_id": first_ia,
+            "borrow_url": f"https://archive.org/details/{urllib.parse.quote(first_ia)}" if first_ia else "",
+            "formats": {"txt": None, "epub": None},
         })
     return out
 
@@ -203,13 +315,23 @@ def has_cjk(q):
 def do_search(q):
     results, errors = [], []
     langs = ["zh", "en"] if has_cjk(q) else ["en", "zh"]
+    # 中译本别名：用原名额外检索一轮 IA/OpenLibrary（如 算法之美 -> Algorithms to Live By）
+    alias_qs = []
+    if has_cjk(q):
+        bare = re.sub(r"\s+", "", q)
+        for a in TITLE_ALIASES.get(bare, []):
+            alias_qs.append(a)
     tasks = [
         ("gutenberg", lambda: search_gutenberg(q)),
         ("archive", lambda: search_archive(q)),
+        ("openlibrary", lambda: search_openlibrary(q)),
         (f"wikisource_{langs[0]}", lambda: search_wikisource(q, langs[0])),
         (f"wikisource_{langs[1]}", lambda: search_wikisource(q, langs[1])),
     ]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+    if alias_qs:
+        tasks.append(("archive_alias", lambda: search_archive(alias_qs[0])))
+        tasks.append(("openlibrary_alias", lambda: search_openlibrary(alias_qs[0])))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
         futs = {ex.submit(fn): name for name, fn in tasks}
         for fut in concurrent.futures.as_completed(futs):
             name = futs[fut]
@@ -259,7 +381,7 @@ def split_chapters(text, default_title):
         start = m.end()
         end = best[i + 1].start() if i + 1 < len(best) else len(text)
         body = text[start:end].strip()
-        title = m.group(1).strip()
+        title = re.sub(r"[\.\]]+\s*$", "", m.group(1).strip()).strip() or m.group(1).strip()
         if i == 0 and preface and len(preface) <= 1500:
             body = (preface + "\n\n" + body).strip()
         if body:
@@ -294,10 +416,12 @@ def epub_to_text(data: bytes):
         # 兜底：按文件名顺序读所有 xhtml
         names = sorted(n for n in zf.namelist() if n.lower().endswith((".xhtml", ".html", ".htm")))
         return "\n\n".join(html_to_text(zf.read(n).decode("utf-8", "replace")) for n in names)
-    manifest = dict(re.findall(r'<item[^>]+id="([^"]+)"[^>]+href="([^"]+)"', opf))
-    if not manifest:
-        manifest = dict((href.split("#")[0], href) for _id, href in
-                        re.findall(r'<item[^>]+href="([^"]+)"[^>]+id="([^"]+)"', opf))
+    # 属性顺序任意、标签可跨行：逐个 item 解析属性，避免顺序假设
+    manifest = {}
+    for tag in re.findall(r"<item\b[^>]*>", opf):
+        attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', tag))
+        if attrs.get("id") and attrs.get("href"):
+            manifest[attrs["id"]] = attrs["href"]
     spine = re.findall(r'<itemref[^>]+idref="([^"]+)"', opf)
     base_dir = opf_path.rsplit("/", 1)[0] + "/" if "/" in opf_path else ""
     parts = []
@@ -326,12 +450,24 @@ def clean_wikitext(wt):
     wt = re.sub(r"\[\[(?:File|Image|文件|檔案|圖檔):[^\]]*\]\]", "", wt, flags=re.I)
     # 表格整段去掉
     wt = re.sub(r"\{\|[\s\S]*?\|\}", "", wt)
+    # 语言转换标记 -{...}- ：取显示内容
+    wt = re.sub(r"-\{zh-(?:hans|cn|sg|tw|hk|hant|my):([^;{}\-]*);?[^{}]*\}-", r"\1", wt)
+    wt = re.sub(r"-\{([^{}\-]*)\}-", r"\1", wt)
+    # 无实义模板（{{~~|...}}、{{-|...}} 等）保留参数内容
+    for _ in range(4):
+        new = re.sub(r"\{\{\s*(?:~~?|-|\*|!)\s*\|([^{}]*?)\}\}", r"\1", wt, flags=re.S)
+        if new == wt:
+            break
+        wt = new
     # 模板迭代剥离（处理嵌套）
     for _ in range(12):
         new = re.sub(r"\{\{[^{}]*\}\}", "", wt)
         if new == wt:
             break
         wt = new
+    # 导航行与分隔线
+    wt = re.sub(r"^.*回目录.*$", "", wt, flags=re.M)
+    wt = re.sub(r"^\s*-{3,}\s*$", "", wt, flags=re.M)
     # 标题
     wt = re.sub(r"^\s*={2,5}\s*(.+?)\s*={2,5}\s*$", r"\n\n\1\n", wt, flags=re.M)
     # 链接 [[目标|显示]] -> 显示；[[目标]] -> 目标
@@ -361,12 +497,51 @@ def ws_get_wikitext(lang, title):
         "action": "query", "format": "json", "prop": "revisions",
         "rvprop": "content", "rvslots": "main", "titles": title,
     })
-    data = http_get_json(url)
-    pages = data.get("query", {}).get("pages", {})
-    for page in pages.values():
-        rev = (page.get("revisions") or [{}])[0]
-        return rev.get("slots", {}).get("main", {}).get("*", "")
-    return ""
+    last = None
+    for attempt in range(3):
+        try:
+            data = http_get_json(url)
+            pages = data.get("query", {}).get("pages", {})
+            for page in pages.values():
+                rev = (page.get("revisions") or [{}])[0]
+                return rev.get("slots", {}).get("main", {}).get("*", "")
+            return ""
+        except Exception as e:
+            last = e
+            time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError(f"读取维基文库页面失败（已重试 3 次）：{str(last)[:200]}")
+
+
+def ws_get_wikitext_batch(lang, titles, batch_size=50):
+    """一次请求拿多页正文，显著降低 429/超时风险。返回 {请求标题: wikitext}。"""
+    url = f"https://{lang}.wikisource.org/w/api.php"
+    out = {}
+    for i in range(0, len(titles), batch_size):
+        batch = titles[i:i + batch_size]
+        data = {
+            "action": "query", "format": "json", "prop": "revisions",
+            "rvprop": "content", "rvslots": "main",
+            "titles": "|".join(batch), "redirects": "1",
+        }
+        d = http_post_json(url, data, timeout=90)
+        pages = d.get("query", {}).get("pages", {})
+        # 记录规范化/重定向映射，便于回填
+        alias = {}
+        for n in d.get("query", {}).get("normalized", []):
+            alias[n.get("to")] = n.get("from")
+        for r in d.get("query", {}).get("redirects", []):
+            alias[r.get("to")] = r.get("from")
+        for page in pages.values():
+            ptitle = page.get("title", "")
+            rev = (page.get("revisions") or [{}])[0]
+            wt = rev.get("slots", {}).get("main", {}).get("*", "")
+            if "missing" in page and not wt:
+                continue
+            key = alias.get(ptitle, ptitle)
+            out[key] = wt
+            if ptitle != key:
+                out[ptitle] = wt
+    return out
 
 
 def ws_subpages(wt, base):
@@ -492,8 +667,18 @@ def download_archive(identifier, progress):
         lang = ", ".join(lang)
     files = data.get("files") or []
 
-    def pick(name):
-        n = name.lower()
+    # 受限条目：正文文件 private，只能登录后借阅，不能直接下载全文
+    if str(md.get("access-restricted-item") or "").lower() == "true":
+        raise RuntimeError(
+            f"《{title}》在 Archive.org 为借阅受限条目（正文文件为私有），"
+            f"需登录借阅后才能阅读，无法直接下载全文。请在网页端打开条目借阅："
+            f"https://archive.org/details/{identifier} ；"
+            f"或改选同名其他未受限版本。")
+
+    def pick(f):
+        n = (f.get("name") or "").lower()
+        if f.get("private") in (True, "true", "1"):
+            return None
         if n.endswith("_djvu.txt"):
             return 0
         if n.endswith(".txt") and "scandata" not in n and "_djvu_xml" not in n and "stream" not in n:
@@ -502,7 +687,7 @@ def download_archive(identifier, progress):
             return 2
         return None
 
-    cands = [(pick(f["name"]), f) for f in files if pick(f["name"]) is not None]
+    cands = [(pick(f), f) for f in files if pick(f) is not None]
     if not cands:
         names = ", ".join(f["name"] for f in files[:20])
         raise RuntimeError(f"该条目没有 TXT/EPUB 全文（仅有：{names}），换一个版本试试")
@@ -532,24 +717,35 @@ def download_wikisource(source, source_id, progress):
         progress("单页全文，清洗排版中 …")
         text = clean_wikitext(wt)
         return base, "", lang, [(base, text)], "txt"
-    progress(f"发现 {len(subs)} 个子页面章节，抓取中 …")
-    done = [0]
 
-    def fetch(item):
-        full, lbl = item
+    progress(f"发现 {len(subs)} 个子页面章节，批量抓取中 …")
+    raw, pending, last_err = {}, [full for full, _ in subs], None
+    for attempt in range(3):
+        if not pending:
+            break
         try:
-            body = clean_wikitext(ws_get_wikitext(lang, full))
-        except Exception:
-            body = ""
-        done[0] += 1
-        progress(f"已抓取 {done[0]}/{len(subs)} 章")
-        return (lbl, body)
+            got = ws_get_wikitext_batch(lang, pending)
+            raw.update(got)
+            pending = [t for t in pending if not (got.get(t) or "").strip()]
+        except Exception as e:
+            last_err = e
+        if pending:
+            time.sleep(1.5 * (attempt + 1))
+    if pending:
+        progress(f"警告：{len(pending)}/{len(subs)} 章抓取失败（网络限流），其余照常入库")
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-        chapters = list(ex.map(fetch, subs))
-    chapters = [(t, b) for t, b in chapters if b.strip()]
+    chapters, missing = [], []
+    for full, lbl in subs:
+        body = clean_wikitext(raw.get(full, ""))
+        if body.strip():
+            chapters.append((lbl, body))
+        else:
+            missing.append(lbl)
     if not chapters:
-        raise RuntimeError("子页面内容为空")
+        detail = f"：{last_err}" if last_err else ""
+        raise RuntimeError(f"子页面内容为空（可能被限流，请稍后重试）{detail}")
+    if missing:
+        progress(f"已抓取 {len(chapters)}/{len(subs)} 章（{len(missing)} 章失败）")
     return base, "", lang, chapters, "txt"
 
 
@@ -559,7 +755,7 @@ JOBS = {}
 JOBS_LOCK = threading.Lock()
 
 
-def run_job(job_id, source, source_id):
+def run_job(job_id, source, source_id, ia_id=""):
     def progress(msg):
         with JOBS_LOCK:
             if job_id in JOBS:
@@ -569,6 +765,13 @@ def run_job(job_id, source, source_id):
             title, author, lang, chapters, fmt = download_gutenberg(source_id, progress)
         elif source == "archive":
             title, author, lang, chapters, fmt = download_archive(source_id, progress)
+        elif source == "openlibrary":
+            # Open Library 本身不提供全文；若该作品关联了 IA 条目则走 IA 下载（受限会被明确拒绝）
+            target = ia_id or source_id
+            if not target or target.startswith("/works/") or target.startswith("/books/"):
+                raise RuntimeError("Open Library 只有书目信息、没有可下载的 IA 全文条目；"
+                                   "请点「去借阅/查看」在网页端处理，或改选 Archive.org 结果。")
+            title, author, lang, chapters, fmt = download_archive(target, progress)
         elif source.startswith("wikisource"):
             title, author, lang, chapters, fmt = download_wikisource(source, source_id, progress)
         else:
@@ -588,6 +791,7 @@ def run_job(job_id, source, source_id):
 
 SOURCE_LABELS = {
     "gutenberg": "Project Gutenberg", "archive": "Archive.org",
+    "openlibrary": "Open Library",
     "wikisource_zh": "维基文库", "wikisource_en": "Wikisource", "local": "本地导入",
 }
 
@@ -718,28 +922,49 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_json()
             source = (body.get("source") or "").strip()
             source_id = str(body.get("source_id") or "").strip()
-            if source not in SOURCE_LABELS or not source_id:
+            ia_id = str(body.get("ia_id") or "").strip()
+            if source not in SOURCE_LABELS or (not source_id and not ia_id):
                 return self.send_json({"error": "参数错误：source/source_id 必填"}, 400)
             job_id = f"job-{int(time.time()*1000)}-{threading.get_ident()}"
             with JOBS_LOCK:
                 JOBS[job_id] = {"id": job_id, "status": "running", "message": "排队中 …",
                                 "source": source, "source_id": source_id, "started_at": time.time()}
-            t = threading.Thread(target=run_job, args=(job_id, source, source_id), daemon=True)
+            t = threading.Thread(target=run_job, args=(job_id, source, source_id, ia_id), daemon=True)
             t.start()
             return self.send_json({"job_id": job_id}, 201)
 
         if path == "/api/import":
             body = self.read_json()
             title = (body.get("title") or "无标题").strip()[:200]
-            text = body.get("text") or ""
+            author = body.get("author") or ""
+            fmt_in = (body.get("format") or "txt").strip().lower()
+            text = ""
+            if fmt_in == "epub":
+                b64 = body.get("epub_base64") or ""
+                if not b64:
+                    return self.send_json({"error": "EPUB 数据为空"}, 400)
+                try:
+                    raw = base64.b64decode(b64, validate=False)
+                except Exception:
+                    return self.send_json({"error": "EPUB 数据损坏（Base64 解码失败）"}, 400)
+                if len(raw) > 64 * 1024 * 1024:
+                    return self.send_json({"error": "EPUB 过大（上限 64MB）"}, 400)
+                try:
+                    text = epub_to_text(raw)
+                except Exception as e:
+                    return self.send_json({"error": f"EPUB 解析失败：{str(e)[:200]}"}, 400)
+                fmt_out = "epub→txt"
+            else:
+                text = body.get("text") or ""
+                fmt_out = "txt"
             if not text.strip():
-                return self.send_json({"error": "文本为空"}, 400)
+                return self.send_json({"error": "文本为空（EPUB 中没有可提取的正文）"}, 400)
             if len(text) > MAX_IMPORT_CHARS:
                 return self.send_json({"error": "文本过大（上限 20MB）"}, 400)
             try:
                 chapters = split_chapters(text, title)
-                meta = save_book(title, body.get("author") or "", "local",
-                                 f"local-{int(time.time()*1000)}", "local", chapters, "txt")
+                meta = save_book(title, author, "local",
+                                 f"local-{int(time.time()*1000)}", "local", chapters, fmt_out)
                 return self.send_json({"book": meta}, 201)
             except Exception as e:
                 return self.send_json({"error": str(e)[:300]}, 500)
