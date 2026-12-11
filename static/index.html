@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>藏书楼 · 本地全文书库</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;900&family=Ma+Shan+Zheng&display=swap');
+  :root{
+    --paper:#f4eddc; --paper2:#efe4cb; --ink:#2b2118; --ink-soft:#5a4a38;
+    --vermilion:#b23a2b; --vermilion-dark:#8f2c20; --gold:#a87b2f;
+    --line:#d8c9a6; --card:#fbf6e9; --shadow:0 10px 30px rgba(60,45,20,.14);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:"Noto Serif SC","Songti SC","STSong","SimSun",serif;
+    background:
+      radial-gradient(1200px 500px at 15% -5%, #fdf9ec 0%, transparent 60%),
+      radial-gradient(900px 600px at 110% 10%, #eaddc0 0%, transparent 55%),
+      repeating-linear-gradient(0deg, rgba(120,90,40,.025) 0 1px, transparent 1px 5px),
+      var(--paper);
+    color:var(--ink); min-height:100vh;
+  }
+  a{color:var(--vermilion-dark)}
+  button{font-family:inherit;cursor:pointer}
+
+  /* ---------- 顶栏 ---------- */
+  header.top{
+    display:flex;align-items:center;gap:18px;flex-wrap:wrap;
+    padding:20px clamp(16px,4vw,44px) 14px;border-bottom:2px solid var(--ink);
+    position:relative;
+  }
+  header.top::after{content:"";position:absolute;left:0;right:0;bottom:4px;height:1px;background:var(--line)}
+  .brand{display:flex;align-items:center;gap:14px}
+  .seal{
+    width:52px;height:52px;border-radius:8px;background:var(--vermilion);color:#fdf3e3;
+    display:grid;place-items:center;transform:rotate(-3deg);
+    font-family:"Ma Shan Zheng","Noto Serif SC",serif;font-size:22px;line-height:1.1;
+    box-shadow:inset 0 0 0 2px rgba(253,243,227,.55), 0 4px 10px rgba(143,44,32,.35);
+    text-align:center;padding:4px;
+  }
+  .brand h1{margin:0;font-size:34px;font-weight:900;letter-spacing:.14em}
+  .brand small{display:block;font-size:12.5px;letter-spacing:.34em;color:var(--ink-soft);margin-top:3px;font-weight:400}
+  .stats{margin-left:auto;display:flex;gap:26px;flex-wrap:wrap}
+  .stat b{display:block;font-size:22px;font-weight:900;line-height:1}
+  .stat span{font-size:11.5px;letter-spacing:.22em;color:var(--ink-soft)}
+
+  main{max-width:1180px;margin:0 auto;padding:26px clamp(16px,4vw,36px) 90px}
+  h2.section-title{font-size:21px;font-weight:900;letter-spacing:.1em;margin:34px 0 6px;display:flex;align-items:center;gap:10px}
+  h2.section-title::before{content:"";width:10px;height:22px;background:var(--vermilion);display:inline-block;transform:skewX(-8deg)}
+  .hint{color:var(--ink-soft);font-size:13.5px;margin:4px 0 14px}
+
+  /* ---------- 搜索 ---------- */
+  .search-box{
+    display:flex;gap:10px;background:var(--card);border:1.5px solid var(--ink);
+    padding:8px;box-shadow:5px 5px 0 var(--ink);border-radius:4px;
+  }
+  .search-box input{
+    flex:1;border:none;outline:none;background:transparent;
+    font-family:inherit;font-size:18px;padding:8px 10px;color:var(--ink);min-width:0;
+  }
+  .search-box input::placeholder{color:#a5936f}
+  .btn{
+    border:1.5px solid var(--ink);background:var(--vermilion);color:#fdf3e3;
+    font-size:16px;font-weight:900;letter-spacing:.12em;padding:10px 26px;border-radius:3px;
+    box-shadow:3px 3px 0 var(--ink);transition:transform .08s, box-shadow .08s;
+    white-space:nowrap;
+  }
+  .btn:hover{background:var(--vermilion-dark)}
+  .btn:active{transform:translate(3px,3px);box-shadow:0 0 0 var(--ink)}
+  .btn.ghost{background:var(--card);color:var(--ink)}
+  .btn.ghost:hover{background:var(--paper2)}
+  .btn.small{font-size:13px;padding:6px 14px;box-shadow:2px 2px 0 var(--ink)}
+  .examples{margin-top:12px;font-size:13px;color:var(--ink-soft)}
+  .examples button{
+    border:1px solid var(--line);background:rgba(251,246,233,.7);color:var(--ink-soft);
+    border-radius:999px;padding:3px 12px;margin:0 4px 6px 0;font-size:13px;
+  }
+  .examples button:hover{border-color:var(--vermilion);color:var(--vermilion-dark)}
+
+  /* ---------- 结果 ---------- */
+  .result{
+    background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);
+    padding:16px 20px;margin:12px 0;border-radius:3px;box-shadow:0 3px 10px rgba(60,45,20,.07);
+    display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;
+    animation:rise .35s ease both;
+  }
+  @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .result .meta{flex:1;min-width:240px}
+  .result h3{margin:0 0 4px;font-size:19px;font-weight:900}
+  .result .sub{font-size:13px;color:var(--ink-soft);margin-bottom:6px}
+  .result .summary{font-size:13.5px;color:#6d5a40;line-height:1.65;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .badge{
+    display:inline-block;font-size:11.5px;letter-spacing:.08em;padding:2px 9px;border-radius:2px;
+    border:1px solid var(--gold);color:var(--gold);margin-right:6px;vertical-align:2px;background:rgba(168,123,47,.08);
+  }
+  .badge.in{border-color:var(--vermilion);color:var(--vermilion-dark);background:rgba(178,58,43,.08)}
+  .formats{font-size:12px;color:var(--ink-soft)}
+  .error-note{color:var(--vermilion-dark);font-size:13px;background:rgba(178,58,43,.07);border:1px dashed var(--vermilion);padding:10px 14px;border-radius:3px;margin:10px 0}
+
+  .spinner{width:16px;height:16px;border:2px solid var(--paper2);border-top-color:var(--vermilion);border-radius:50%;display:inline-block;animation:spin .7s linear infinite;vertical-align:-3px;margin-right:8px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .loading{padding:26px;text-align:center;color:var(--ink-soft);letter-spacing:.1em}
+
+  /* ---------- 书架 ---------- */
+  .shelf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(252px,1fr));gap:16px;margin-top:14px}
+  .book-card{
+    background:var(--card);border:1px solid var(--line);border-top:4px solid var(--ink);
+    padding:18px;cursor:pointer;position:relative;border-radius:2px;
+    box-shadow:0 4px 14px rgba(60,45,20,.08);transition:transform .12s, box-shadow .12s;
+  }
+  .book-card:hover{transform:translateY(-3px);box-shadow:var(--shadow)}
+  .book-card h3{margin:0 26px 6px 0;font-size:18px;font-weight:900;line-height:1.4}
+  .book-card .author{color:var(--vermilion-dark);font-size:13.5px;margin-bottom:8px}
+  .book-card .info{font-size:12.5px;color:var(--ink-soft);line-height:1.8}
+  .book-card .v-text{
+    position:absolute;right:10px;top:12px;writing-mode:vertical-rl;font-size:11px;
+    letter-spacing:.3em;color:var(--gold);border:1px solid var(--line);padding:6px 3px;border-radius:2px;background:rgba(244,237,220,.8);
+  }
+  .empty{border:1.5px dashed var(--line);padding:38px 20px;text-align:center;color:var(--ink-soft);border-radius:4px;background:rgba(251,246,233,.5)}
+
+  /* ---------- 任务浮层 ---------- */
+  #jobToast{
+    position:fixed;right:20px;bottom:20px;z-index:60;max-width:min(400px,90vw);
+    background:var(--ink);color:#f7efdb;border-radius:6px;padding:16px 20px;
+    box-shadow:0 14px 34px rgba(30,20,8,.4);display:none;font-size:14px;line-height:1.6;
+  }
+  #jobToast.show{display:block}
+  #jobToast .t{font-weight:900;letter-spacing:.1em;margin-bottom:4px}
+  #jobToast button{margin-top:10px}
+
+  /* ---------- 导入 ---------- */
+  .import-box{background:var(--card);border:1px solid var(--line);padding:18px;border-radius:3px}
+  .import-box input[type=text]{width:100%;font-family:inherit;font-size:16px;padding:9px 12px;border:1px solid var(--line);border-radius:3px;background:#fffdf6;margin-bottom:10px}
+  .import-box textarea{width:100%;height:130px;font-family:inherit;font-size:14px;padding:10px 12px;border:1px solid var(--line);border-radius:3px;background:#fffdf6;resize:vertical;line-height:1.7}
+  .import-box .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
+  .file-label{border:1px dashed var(--gold);color:var(--gold);padding:7px 16px;border-radius:3px;font-size:13.5px;cursor:pointer;background:rgba(168,123,47,.06)}
+  .file-label:hover{background:rgba(168,123,47,.14)}
+
+  /* ---------- 阅读器 ---------- */
+  #reader{position:fixed;inset:0;background:var(--paper);z-index:80;display:none;flex-direction:column}
+  #reader.open{display:flex}
+  .reader-top{
+    display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 20px;
+    border-bottom:2px solid var(--ink);background:var(--paper2);
+  }
+  .reader-top .bt{font-size:19px;font-weight:900;letter-spacing:.06em}
+  .reader-top .sp{flex:1}
+  .tool-btn{border:1px solid var(--ink);background:var(--card);padding:5px 12px;border-radius:3px;font-size:13px}
+  .tool-btn:hover{background:var(--paper2)}
+  .tool-btn.danger{color:var(--vermilion-dark);border-color:var(--vermilion)}
+  .reader-body{display:flex;flex:1;min-height:0}
+  .toc{width:262px;flex-shrink:0;border-right:1px solid var(--line);overflow-y:auto;padding:14px 8px;background:rgba(251,246,233,.6)}
+  .toc h4{margin:4px 10px 10px;font-size:13px;letter-spacing:.3em;color:var(--ink-soft)}
+  .toc button{
+    display:block;width:100%;text-align:left;border:none;background:transparent;
+    font-family:inherit;font-size:14px;padding:7px 12px;border-radius:3px;color:var(--ink);line-height:1.5;
+  }
+  .toc button:hover{background:var(--paper2)}
+  .toc button.active{background:var(--vermilion);color:#fdf3e3;font-weight:900}
+  .page{flex:1;overflow-y:auto;padding:34px clamp(20px,7vw,110px) 70px}
+  .page .ch-title{font-size:27px;font-weight:900;text-align:center;margin:6px 0 4px;letter-spacing:.05em}
+  .page .ch-sub{text-align:center;color:var(--ink-soft);font-size:12.5px;letter-spacing:.3em;margin-bottom:30px}
+  .page .content{font-size:17.5px;line-height:2.05;text-align:justify;white-space:pre-wrap;word-break:break-word}
+  .page-nav{display:flex;justify-content:space-between;gap:12px;margin-top:44px;padding-top:20px;border-top:1px solid var(--line)}
+  @media(max-width:760px){
+    .toc{width:168px}
+    .page{padding:22px 16px 60px}
+    .page .content{font-size:16.5px}
+    .reader-top .bt{font-size:16px}
+  }
+  footer{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--ink-soft);font-size:12.5px;letter-spacing:.06em;text-align:center}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <div class="seal">藏<br>书</div>
+    <div>
+      <h1>藏书楼</h1>
+      <small>LOCAL BOOK LIBRARY · 全文永久存于本地硬盘</small>
+    </div>
+  </div>
+  <div class="stats">
+    <div class="stat"><b id="statCount">0</b><span>已藏书目</span></div>
+    <div class="stat"><b id="statChars">0</b><span>馆藏字数</span></div>
+    <div class="stat"><b id="statSize">0</b><span>占用空间</span></div>
+  </div>
+</header>
+
+<main>
+  <h2 class="section-title">寻书</h2>
+  <p class="hint">输入书名（中文或英文均可），从 Project Gutenberg、Archive.org、维基文库三处公共书源检索；选中后下载<b>全文</b>，切分章节并永久存入本地书库，断网也能读。</p>
+  <div class="search-box">
+    <input id="q" type="text" placeholder="输入书名，如：红楼梦 / Pride and Prejudice" autocomplete="off">
+    <button class="btn" id="searchBtn">搜&ensp;索</button>
+  </div>
+  <div class="examples">
+    试试：
+    <button data-q="红楼梦">红楼梦</button>
+    <button data-q="西游记">西游记</button>
+    <button data-q="三國演義">三国演义</button>
+    <button data-q="Pride and Prejudice">傲慢与偏见（英）</button>
+    <button data-q="Sherlock Holmes">福尔摩斯</button>
+    <button data-q="Don Quixote">堂吉诃德</button>
+  </div>
+
+  <div id="results"></div>
+
+  <h2 class="section-title">我的书架</h2>
+  <p class="hint">已下载的书籍永久保存在 <code id="libPath">./library/</code> 目录（每本书一个文件夹：meta.json + full.txt + chapters/），关机重启不丢失。</p>
+  <div class="shelf-grid" id="shelf"></div>
+  <div class="empty" id="shelfEmpty">书架尚空 — 在上方搜一本书，点「下载全文」即可入藏。</div>
+
+  <h2 class="section-title">本地导入</h2>
+  <p class="hint">把手头的纯文本粘贴进来（或选择 .txt 文件），会自动按「第X回 / 第X章 / Chapter N」切分章节并存入书架。</p>
+  <div class="import-box">
+    <input type="text" id="impTitle" placeholder="书名（必填或取自文件名）">
+    <input type="text" id="impAuthor" placeholder="作者（可选）" style="margin-bottom:10px">
+    <textarea id="impText" placeholder="在此粘贴书籍全文文本 …"></textarea>
+    <div class="row">
+      <label class="file-label">选择 .txt 文件<input type="file" id="impFile" accept=".txt,.md,text/plain" hidden></label>
+      <span id="impFileName" style="font-size:13px;color:var(--ink-soft)"></span>
+      <span style="flex:1"></span>
+      <button class="btn small" id="impBtn">存入书架</button>
+    </div>
+  </div>
+</main>
+
+<footer>藏书楼 · 数据来自公共领域书源（Project Gutenberg / Archive.org / 维基文库）· 全文仅存本地，不上传任何服务器</footer>
+
+<div id="jobToast"><div class="t" id="jobTitle">正在入库</div><div id="jobMsg">…</div><button class="btn small ghost" id="jobClose" style="display:none">查看书籍</button></div>
+
+<div id="reader">
+  <div class="reader-top">
+    <button class="tool-btn" id="rBack">← 返回书架</button>
+    <span class="bt" id="rTitle">—</span>
+    <span class="sp"></span>
+    <button class="tool-btn" id="rFontDec">A−</button>
+    <button class="tool-btn" id="rFontInc">A+</button>
+    <a class="tool-btn" id="rDownload" href="#" style="text-decoration:none;color:inherit">下载全文 .txt</a>
+    <button class="tool-btn danger" id="rDelete">删除本书</button>
+  </div>
+  <div class="reader-body">
+    <aside class="toc"><h4>目录</h4><div id="tocList"></div></aside>
+    <div class="page" id="page">
+      <div class="ch-title" id="chTitle"></div>
+      <div class="ch-sub" id="chSub"></div>
+      <div class="content" id="chBody"></div>
+      <div class="page-nav">
+        <button class="btn small ghost" id="prevCh">← 上一章</button>
+        <button class="btn small ghost" id="nextCh">下一章 →</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtNum = n => n >= 10000 ? (n/10000).toFixed(1).replace(/\.0$/,'') + '万' : String(n);
+const fmtSize = b => b >= 1048576 ? (b/1048576).toFixed(1)+' MB' : b >= 1024 ? (b/1024).toFixed(1)+' KB' : b+' B';
+const SOURCE_NAME = {gutenberg:'Project Gutenberg', archive:'Archive.org', wiksource_zh:'维基文库', wiksource_en:'Wikisource', local:'本地导入'};
+
+let localBooks = [];           // 本地已有书籍（用于标记"已在书架"）
+let currentBook = null, currentChapter = 1, fontSize = 17.5;
+let lastJobBookId = null;
+
+/* ---------- 书架 ---------- */
+async function loadShelf(){
+  const r = await fetch('/api/books'); const d = await r.json();
+  localBooks = d.books || [];
+  $('#statCount').textContent = d.stats.count;
+  $('#statChars').textContent = fmtNum(d.stats.total_chars);
+  $('#statSize').textContent = fmtSize(d.stats.total_bytes);
+  const shelf = $('#shelf');
+  shelf.innerHTML = localBooks.map(b => `
+    <div class="book-card" data-id="${esc(b.id)}">
+      <div class="v-text">${esc(SOURCE_NAME[b.source] || b.source)}</div>
+      <h3>${esc(b.title)}</h3>
+      <div class="author">${esc(b.author || '佚名 / 不详')}</div>
+      <div class="info">
+        章节 ${b.chapter_count} 章 · ${fmtNum(b.total_chars)} 字<br>
+        ${esc((b.downloaded_at||'').slice(0,10))} 入藏 · ${fmtSize(b.size_bytes)}<br>
+        ${esc(b.language || '')} · ${esc(b.format || 'txt')}
+      </div>
+    </div>`).join('');
+  $('#shelfEmpty').style.display = localBooks.length ? 'none' : 'block';
+  shelf.querySelectorAll('.book-card').forEach(c => c.addEventListener('click', () => openReader(c.dataset.id)));
+}
+function findLocal(source, sourceId){
+  return localBooks.find(b => b.source === source && String(b.source_id) === String(sourceId));
+}
+
+/* ---------- 搜索 ---------- */
+async function doSearch(q){
+  q = (q ?? $('#q').value).trim();
+  if(!q) return;
+  $('#q').value = q;
+  const box = $('#results');
+  box.innerHTML = `<div class="loading"><span class="spinner"></span>正在三处书源检索「${esc(q)}」…</div>`;
+  let d;
+  try{
+    const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+    d = await r.json();
+  }catch(e){
+    box.innerHTML = `<div class="error-note">检索失败：${esc(e.message)}（请检查网络）</div>`;
+    return;
+  }
+  const results = d.results || [];
+  const errs = (d.errors || []).map(e => `<div class="error-note">${esc(SOURCE_NAME[e.source] || e.source)} 暂不可用：${esc(e.error)}</div>`).join('');
+  if(!results.length){
+    box.innerHTML = errs + `<div class="empty">未找到「${esc(q)}」的全文来源。<br>试试英文原名（外国名著在 Gutenberg 收录更全），或改用「本地导入」粘贴文本。</div>`;
+    return;
+  }
+  box.innerHTML = errs + results.map((r, i) => {
+    const local = findLocal(r.source, r.source_id);
+    const fmts = [];
+    if(r.formats.txt === true) fmts.push('TXT 全文');
+    if(r.formats.epub) fmts.push('EPUB');
+    if(r.formats.txt === null) fmts.push('TXT/EPUB（下载时解析）');
+    return `
+    <div class="result" style="animation-delay:${Math.min(i*50,350)}ms">
+      <div class="meta">
+        <h3>${esc(r.title)} ${local ? '<span class="badge in">已在书架</span>' : ''}</h3>
+        <div class="sub">
+          <span class="badge">${esc(r.source_label || SOURCE_NAME[r.source] || r.source)}</span>
+          ${esc(r.author || '')} ${r.year ? '· '+esc(r.year) : ''} ${r.language ? '· '+esc(r.language) : ''}
+          ${r.downloads ? '· 下载量 '+fmtNum(r.downloads) : ''}
+        </div>
+        ${r.summary ? `<div class="summary">${esc(r.summary)}</div>` : ''}
+        <div class="formats" style="margin-top:6px">${fmts.join(' · ')}</div>
+      </div>
+      ${local
+        ? `<button class="btn small ghost" data-open="${esc(local.id)}">在书架阅读</button>`
+        : `<button class="btn small" data-dl="${i}">下载全文</button>`}
+    </div>`;
+  }).join('');
+  box._results = results;
+  box.querySelectorAll('[data-dl]').forEach(btn => btn.addEventListener('click', () => startDownload(results[+btn.dataset.dl], btn)));
+  box.querySelectorAll('[data-open]').forEach(btn => btn.addEventListener('click', () => openReader(btn.dataset.open)));
+}
+
+/* ---------- 下载任务 ---------- */
+function showJob(title, msg, showBtn){
+  $('#jobTitle').textContent = title;
+  $('#jobMsg').innerHTML = msg;
+  $('#jobToast').classList.add('show');
+  $('#jobClose').style.display = showBtn ? '' : 'none';
+}
+async function startDownload(r, btn){
+  btn.disabled = true; btn.textContent = '下载中…';
+  let d;
+  try{
+    const resp = await fetch('/api/download', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({source: r.source, source_id: r.source_id})});
+    d = await resp.json();
+    if(!resp.ok) throw new Error(d.error || '提交失败');
+  }catch(e){
+    btn.disabled = false; btn.textContent = '下载全文';
+    showJob('下载失败', esc(e.message), false); return;
+  }
+  showJob('正在入库', '<span class="spinner"></span>排队中…', false);
+  pollJob(d.job_id, btn);
+}
+async function pollJob(jobId, btn){
+  for(;;){
+    await new Promise(res => setTimeout(res, 1200));
+    let job;
+    try{
+      const r = await fetch('/api/jobs/' + jobId); const d = await r.json(); job = d.job;
+    }catch(e){ continue; }
+    if(!job) continue;
+    if(job.status === 'running'){
+      showJob('正在下载全文', esc(job.message || '…'), false);
+      continue;
+    }
+    if(job.status === 'done' && job.book){
+      lastJobBookId = job.book.id;
+      showJob('已入藏', `《${esc(job.book.title)}》共 ${job.book.chapter_count} 章 · ${fmtNum(job.book.total_chars)} 字，已永久保存到本地硬盘。`, true);
+      await loadShelf();
+      doSearch($('#q').value);  // 刷新“已在书架”标记
+      return;
+    }
+    showJob('下载失败', esc(job.message || '未知错误') + '<br>提示：可换同名其他版本再试。', false);
+    if(btn){ btn.disabled = false; btn.textContent = '下载全文'; }
+    return;
+  }
+}
+$('#jobClose').addEventListener('click', () => { $('#jobToast').classList.remove('show'); if(lastJobBookId) openReader(lastJobBookId); });
+
+/* ---------- 阅读器 ---------- */
+async function openReader(bookId){
+  const r = await fetch('/api/books/' + encodeURIComponent(bookId));
+  const d = await r.json();
+  if(!d.book){ alert('书籍不存在'); return; }
+  currentBook = d.book; currentChapter = 1;
+  $('#rTitle').textContent = d.book.title + (d.book.author ? ' — ' + d.book.author : '');
+  $('#rDownload').href = '/api/books/' + encodeURIComponent(bookId) + '/raw';
+  $('#tocList').innerHTML = d.book.chapters.map(c =>
+    `<button data-ch="${c.index}">${esc(c.title)}</button>`).join('');
+  $('#tocList').querySelectorAll('button').forEach(b =>
+    b.addEventListener('click', () => loadChapter(+b.dataset.ch)));
+  $('#reader').classList.add('open');
+  document.body.style.overflow = 'hidden';
+  await loadChapter(1);
+}
+async function loadChapter(idx){
+  if(!currentBook) return;
+  idx = Math.max(1, Math.min(idx, currentBook.chapter_count));
+  currentChapter = idx;
+  const r = await fetch(`/api/books/${encodeURIComponent(currentBook.id)}/chapter/${idx}`);
+  const d = await r.json();
+  if(d.error){ return; }
+  $('#chTitle').textContent = d.title;
+  $('#chSub').textContent = `第 ${d.index} 章 / 共 ${d.total} 章`;
+  $('#chBody').textContent = d.text;
+  document.querySelectorAll('#tocList button').forEach((b, i) => b.classList.toggle('active', i === idx-1));
+  const active = document.querySelector('#tocList button.active');
+  if(active) active.scrollIntoView({block:'nearest'});
+  $('#page').scrollTop = 0;
+  $('#prevCh').disabled = idx <= 1; $('#prevCh').style.opacity = idx <= 1 ? .4 : 1;
+  $('#nextCh').disabled = idx >= d.total; $('#nextCh').style.opacity = idx >= d.total ? .4 : 1;
+}
+function closeReader(){
+  $('#reader').classList.remove('open');
+  document.body.style.overflow = '';
+  currentBook = null;
+}
+$('#rBack').addEventListener('click', closeReader);
+$('#prevCh').addEventListener('click', () => loadChapter(currentChapter - 1));
+$('#nextCh').addEventListener('click', () => loadChapter(currentChapter + 1));
+$('#rFontInc').addEventListener('click', () => { fontSize = Math.min(24, fontSize + 1); $('#chBody').style.fontSize = fontSize + 'px'; });
+$('#rFontDec').addEventListener('click', () => { fontSize = Math.max(13, fontSize - 1); $('#chBody').style.fontSize = fontSize + 'px'; });
+$('#rDelete').addEventListener('click', async () => {
+  if(!currentBook) return;
+  if(!confirm(`确定从本地书架删除《${currentBook.title}》吗？\n（将删除硬盘上的全部文件，不可恢复）`)) return;
+  await fetch('/api/books/' + encodeURIComponent(currentBook.id), {method:'DELETE'});
+  closeReader(); loadShelf();
+});
+document.addEventListener('keydown', e => {
+  if(!$('#reader').classList.contains('open')) return;
+  if(e.key === 'Escape') closeReader();
+  if(e.key === 'ArrowLeft') loadChapter(currentChapter - 1);
+  if(e.key === 'ArrowRight') loadChapter(currentChapter + 1);
+});
+
+/* ---------- 本地导入 ---------- */
+function readFileToText(file){
+  const reader = new FileReader();
+  reader.onload = () => {
+    $('#impText').value = reader.result;
+    if(!$('#impTitle').value.trim()) $('#impTitle').value = file.name.replace(/\.(txt|md)$/i, '');
+    $('#impFileName').textContent = `${file.name}（${fmtSize(file.size)}）已载入`;
+  };
+  reader.readAsText(file, 'UTF-8');
+}
+$('#impFile').addEventListener('change', e => { if(e.target.files[0]) readFileToText(e.target.files[0]); });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if(f) readFileToText(f);
+});
+$('#impBtn').addEventListener('click', async () => {
+  const text = $('#impText').value;
+  const title = $('#impTitle').value.trim() || '未命名书籍';
+  if(!text.trim()){ alert('请先粘贴文本或选择 .txt 文件'); return; }
+  const btn = $('#impBtn'); btn.disabled = true; btn.textContent = '存入中…';
+  try{
+    const r = await fetch('/api/import', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({title, author: $('#impAuthor').value.trim(), text})});
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.error || '导入失败');
+    lastJobBookId = d.book.id;
+    showJob('已入藏', `《${esc(d.book.title)}》共 ${d.book.chapter_count} 章，已保存到本地硬盘。`, true);
+    $('#impText').value = ''; $('#impFileName').textContent = '';
+    loadShelf();
+  }catch(e){ alert('导入失败：' + e.message); }
+  btn.disabled = false; btn.textContent = '存入书架';
+});
+
+/* ---------- 事件绑定 ---------- */
+$('#searchBtn').addEventListener('click', () => doSearch());
+$('#q').addEventListener('keydown', e => { if(e.key === 'Enter') doSearch(); });
+document.querySelectorAll('.examples button').forEach(b =>
+  b.addEventListener('click', () => doSearch(b.dataset.q)));
+
+loadShelf();
+fetch('/api/health').then(r => r.json()).then(d => {
+  if(d.library_dir) $('#libPath').textContent = d.library_dir;
+}).catch(() => {});
+</script>
+</body>
+</html>

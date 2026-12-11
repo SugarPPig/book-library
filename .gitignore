@@ -1,0 +1,12 @@
+# 系统与缓存
+.DS_Store
+__pycache__/
+*.pyc
+
+# 运行产物
+server.log
+.server.pid
+
+# 书库数据（本地永久保存，不入版本库）
+library/*
+!library/.gitkeep
